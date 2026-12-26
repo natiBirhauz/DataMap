@@ -258,31 +258,6 @@ export function getClientWorldData(query) {
         }));
     }
 
-    // 2. Smart Proportional Projection for any custom topic
-    let seed = 0;
-    for (let i = 0; i < q.length; i++) {
-        seed = (seed * 31 + q.charCodeAt(i)) % 10000;
-    }
-
-    const title = `Global Estimates: ${query.trim().replace(/\b\w/g, l => l.toUpperCase())}`;
-
-    return ALL_COUNTRIES.map(iso => {
-        const pop = POPULATION_MAP[iso] || 15.0;
-        const gdpPc = GDP_PC_MAP[iso] || 10.0;
-
-        const devFactor = Math.sqrt(gdpPc / 40.0);
-        const popFactor = Math.pow(pop / 50.0, 0.7);
-
-        let isoCodeSum = 0;
-        for (let j = 0; j < iso.length; j++) isoCodeSum += iso.charCodeAt(j);
-        const noise = 0.8 + ((seed + isoCodeSum) % 100) / 250.0;
-
-        const val = Math.round(popFactor * devFactor * 100 * noise * 10) / 10;
-        return {
-            country_code: iso,
-            value: val,
-            label: title,
-            source: 'estimate'
-        };
-    });
+    // Never fabricate population-scaled guesses for unknown topics — return empty so live backend handles it honestly
+    return [];
 }

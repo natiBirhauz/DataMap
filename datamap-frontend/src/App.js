@@ -129,13 +129,13 @@ const Legend = ({ mapData }) => {
 
     const sourceBadge =
         source === 'ai'
-            ? '🤖 Live AI Data'
+            ? '🤖 Live AI Search'
             : source === 'world_bank'
-            ? '🌍 World Bank Official'
+            ? '🌍 World Bank Live API'
+            : source === 'wikipedia_live'
+            ? '📖 Wikipedia Live Table'
             : source === 'curated'
-            ? '📊 Curated Factual Dataset'
-            : source === 'estimate'
-            ? '⚠️ Offline Demo Projection (AI waking up)'
+            ? '📊 Reference Dataset'
             : null;
 
     const steps = [0, 0.2, 0.4, 0.6, 0.8];
@@ -191,30 +191,30 @@ function App() {
 
         let fetchedData = null;
 
-        // 1. Try backend with a 20s timeout so Render cold-start + live AI calls can respond
+        // 1. Always query live backend (Gemini Google Search + World Bank + Live Wikipedia Tables)
         const endpoint = `${BACKEND_URL}/api/query/`;
         try {
             const { data } = await axios.post(
                 endpoint,
                 { query: trimmed },
-                { timeout: 20000 }
+                { timeout: 30000 }
             );
             if (Array.isArray(data) && data.length > 0) {
                 fetchedData = data;
             }
         } catch (err) {
-            console.warn("Backend unavailable or timed out; using client-side world engine:", err.message);
-        }
-
-        // 2. Seamless client engine fallback (guarantees instant result, 0 downtime, 0 keys)
-        if (!fetchedData || fetchedData.length === 0) {
-            fetchedData = getClientWorldData(trimmed);
+            console.warn("Live backend lookup failed:", err.message);
+            // Only fall back to client curated datasets when an exact factual topic matches (NEVER fake projections!)
+            const exactCurated = getClientWorldData(trimmed);
+            if (exactCurated && exactCurated.length > 0 && exactCurated[0]?.source === 'curated') {
+                fetchedData = exactCurated;
+            }
         }
 
         if (fetchedData && fetchedData.length > 0) {
             setMapData(fetchedData);
         } else {
-            setError("Unable to generate dataset for this query. Please try another topic.");
+            setError("Could not retrieve verified live data from the web right now (server may be waking up). Please try again in a few seconds.");
         }
 
         setLoading(false);

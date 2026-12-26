@@ -72,31 +72,65 @@ def build_system_prompt(q: str) -> str:
     )
 
 
-# --- Tier 1: Google Gemini Free Tier ---
+def _extract_json_object(raw: str) -> str:
+    """Extracts a JSON object from LLM text (handles markdown fences & grounded prose wrappers)."""
+    text = raw.strip()
+    fence = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text, re.IGNORECASE)
+    if fence:
+        text = fence.group(1).strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        return text[start:end + 1]
+    return text
+
+
+# --- Tier 1: Google Gemini Free Tier (with Live Google Search Grounding!) ---
 def call_gemini(query: str) -> tuple[Optional[str], Optional[str]]:
     gemini_key = GEMINI_API_KEY
     if not gemini_key:
         return None, "GEMINI_API_KEY is not set"
 
     prompt = build_system_prompt(query)
-    body = {
-        "contents": [
+    # Try Google Search Grounding first so Gemini pulls real live internet figures, then plain JSON mode
+    attempts_cfg = [
+        (
+            "gemini-2.5-flash",
             {
-                "role": "user",
-                "parts": [{"text": prompt}]
-            }
-        ],
-        "generationConfig": {
-            "temperature": 0.2,
-            "maxOutputTokens": 8192,
-            "responseMimeType": "application/json"
-        }
-    }
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "tools": [{"google_search": {}}],
+                "generationConfig": {"temperature": 0.1, "maxOutputTokens": 8192},
+            },
+            True,
+        ),
+        (
+            "gemini-2.5-flash",
+            {
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "temperature": 0.2,
+                    "maxOutputTokens": 8192,
+                    "responseMimeType": "application/json",
+                },
+            },
+            False,
+        ),
+        (
+            "gemini-2.5-flash-lite",
+            {
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "temperature": 0.2,
+                    "maxOutputTokens": 8192,
+                    "responseMimeType": "application/json",
+                },
+            },
+            False,
+        ),
+    ]
 
-    # Verified working models in order of capability and availability
-    models = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
     last_err = None
-    for model in models:
+    for model, body, grounded in attempts_cfg:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         req = urllib.request.Request(
             url,
@@ -107,34 +141,32 @@ def call_gemini(query: str) -> tuple[Optional[str], Optional[str]]:
             },
             method="POST"
         )
-        for attempt in range(2):
+        try:
+            mode_tag = "Google Search Grounded" if grounded else "Standard"
+            print(f"--- Calling Google Gemini ({model}, {mode_tag}) ---")
+            with urllib.request.urlopen(req, timeout=25) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+                candidates = payload.get("candidates", [])
+                if candidates:
+                    parts = candidates[0].get("content", {}).get("parts", [])
+                    text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+                    if text:
+                        print(f"[OK] Google Gemini ({model}, {mode_tag}) responded successfully.")
+                        return text, None
+        except urllib.error.HTTPError as e:
             try:
-                print(f"--- Calling Google Gemini ({model}, attempt {attempt + 1}) [Free Tier] ---")
-                with urllib.request.urlopen(req, timeout=30) as response:
-                    payload = json.loads(response.read().decode("utf-8"))
-                    candidates = payload.get("candidates", [])
-                    if candidates:
-                        parts = candidates[0].get("content", {}).get("parts", [])
-                        if parts:
-                            text = parts[0].get("text", "").strip()
-                            if text:
-                                print(f"[OK] Google Gemini ({model}) responded successfully.")
-                                return text, None
-            except urllib.error.HTTPError as e:
-                try:
-                    err_json = json.loads(e.read().decode("utf-8"))
-                    last_err = err_json.get("error", {}).get("message", str(e))
-                except Exception:
-                    last_err = f"HTTP Error {e.code}: {e.reason}"
-                print(f"[WARN] Gemini ({model}) attempt {attempt + 1} error: {last_err}")
-                if attempt == 0 and e.code == 503:
-                    time.sleep(1.5)
-                    continue
-                break
-            except Exception as e:
-                last_err = str(e)
-                print(f"[WARN] Gemini ({model}) attempt {attempt + 1} error: {last_err}")
-                break
+                err_json = json.loads(e.read().decode("utf-8"))
+                last_err = err_json.get("error", {}).get("message", str(e))
+            except Exception:
+                last_err = f"HTTP Error {e.code}: {e.reason}"
+            print(f"[WARN] Gemini ({model}) error: {last_err}")
+            if e.code == 503:
+                time.sleep(1.0)
+            continue
+        except Exception as e:
+            last_err = str(e)
+            print(f"[WARN] Gemini ({model}) error: {last_err}")
+            continue
     return None, last_err
 
 
@@ -265,8 +297,7 @@ def query_free_llm(query: str) -> tuple[Optional[dict], Optional[str]]:
 
     if raw_response:
         try:
-            cleaned = re.sub(r'^```json\s*', '', raw_response.strip(), flags=re.MULTILINE)
-            cleaned = re.sub(r'```$', '', cleaned.strip(), flags=re.MULTILINE)
+            cleaned = _extract_json_object(raw_response)
             parsed = json.loads(cleaned)
             validated = AIResponse(**parsed)
             return validated.model_dump(), None
@@ -340,17 +371,17 @@ def handle_query(req: QueryRequest):
         except Exception as e:
             print(f"[WARN] LLM exception: {e}. Falling back to Free World Data Engine.")
 
-    # 2. Free World Data Engine (Zero API Keys required, instant & authentic data)
+    # 2. Zero-Key Live Internet Engine (World Bank Open Data API + Live Wikipedia Tables — NO fake projections!)
     try:
-        from backend.dataset_catalog import search_world_data
+        from backend.web_data_fetcher import fetch_live_internet_data
     except ImportError:
-        from dataset_catalog import search_world_data
-    data = search_world_data(q)
-    if data:
-        print(f"[OK] Returning {len(data)} country data points from Free World Data Engine.")
-        return data
+        from web_data_fetcher import fetch_live_internet_data
+    live_web_data = fetch_live_internet_data(q)
+    if live_web_data:
+        print(f"[OK] Returning {len(live_web_data)} country data points from Live Internet Engine.")
+        return live_web_data
 
     raise HTTPException(
-        status_code=500,
-        detail="Unable to process search. Please try rephrasing your topic."
+        status_code=404,
+        detail="Could not find verified live country-level data for this query. Try rephrasing or searching in English."
     )
