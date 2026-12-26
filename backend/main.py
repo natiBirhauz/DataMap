@@ -4,10 +4,11 @@ import json
 import re
 import urllib.request
 import urllib.error
-from typing import List, Optional, Dict, Any
-from fastapi import FastAPI, HTTPException, Response
+import time
+from typing import List, Optional
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field
 
 # --- Setup and Initialization ---
 try:
@@ -47,8 +48,7 @@ COUNTRY_CODES_SET = {
 
 # --- Pydantic Models ---
 class QueryRequest(BaseModel):
-    query: str
-    user_id: Optional[str] = None
+    query: str = Field(..., min_length=1, max_length=200)
 
 class CountryData(BaseModel):
     country_code: str
@@ -78,7 +78,6 @@ def call_gemini(query: str) -> tuple[Optional[str], Optional[str]]:
     if not gemini_key:
         return None, "GEMINI_API_KEY is not set"
 
-    import time
     prompt = build_system_prompt(query)
     body = {
         "contents": [
@@ -95,14 +94,17 @@ def call_gemini(query: str) -> tuple[Optional[str], Optional[str]]:
     }
 
     # Verified working models in order of capability and availability
-    models = ["gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-3.5-flash"]
+    models = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
     last_err = None
     for model in models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         req = urllib.request.Request(
             url,
             data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": gemini_key
+            },
             method="POST"
         )
         for attempt in range(2):
@@ -161,7 +163,8 @@ def call_groq(query: str) -> tuple[Optional[str], Optional[str]]:
             data=json.dumps(body).encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
-                "Authorization": f"Bearer {groq_key}"
+                "Authorization": f"Bearer {groq_key}",
+                "User-Agent": "DataMap/2.0"
             },
             method="POST"
         )
@@ -169,7 +172,8 @@ def call_groq(query: str) -> tuple[Optional[str], Optional[str]]:
             print(f"--- Calling Groq ({model}) [Free Tier] ---")
             with urllib.request.urlopen(req, timeout=25) as response:
                 payload = json.loads(response.read().decode("utf-8"))
-                msg = payload.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+                choices = payload.get("choices") or []
+                msg = choices[0].get("message", {}).get("content", "").strip() if choices else ""
                 if msg:
                     print(f"[OK] Groq ({model}) responded successfully.")
                     return msg, None
@@ -221,7 +225,8 @@ def call_openrouter(query: str) -> tuple[Optional[str], Optional[str]]:
             print(f"--- Calling OpenRouter ({model}) [Free Tier] ---")
             with urllib.request.urlopen(req, timeout=25) as response:
                 payload = json.loads(response.read().decode("utf-8"))
-                msg = payload.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+                choices = payload.get("choices") or []
+                msg = choices[0].get("message", {}).get("content", "").strip() if choices else ""
                 if msg:
                     print(f"[OK] OpenRouter ({model}) responded successfully.")
                     return msg, None
@@ -282,21 +287,10 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
-
-@app.options("/api/query/")
-@app.options("/api/query")
-@app.options("/query/")
-@app.options("/query")
-@app.options("/")
-async def options_query(response: Response):
-    response.headers["Access-Control-Allow-Origin"] = "*"
-    response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
-    response.headers["Access-Control-Allow-Headers"] = "*"
-    return {"status": "ok"}
 
 @app.get("/")
 def read_root():
@@ -315,7 +309,7 @@ def read_root():
 @app.post("/query/")
 @app.post("/query")
 @app.post("/")
-async def handle_query(req: QueryRequest):
+def handle_query(req: QueryRequest):
     q = (req.query or "").strip()
     if not q:
         raise HTTPException(status_code=400, detail="Query cannot be empty.")
@@ -346,7 +340,10 @@ async def handle_query(req: QueryRequest):
             print(f"[WARN] LLM exception: {e}. Falling back to Free World Data Engine.")
 
     # 2. Free World Data Engine (Zero API Keys required, instant & authentic data)
-    from dataset_catalog import search_world_data
+    try:
+        from backend.dataset_catalog import search_world_data
+    except ImportError:
+        from dataset_catalog import search_world_data
     data = search_world_data(q)
     if data:
         print(f"[OK] Returning {len(data)} country data points from Free World Data Engine.")

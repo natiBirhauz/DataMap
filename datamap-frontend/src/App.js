@@ -23,36 +23,60 @@ const SAMPLE_TOPICS = [
     { label: 'GDP Per Capita', query: 'gdp per capita' }
 ];
 
+const escapeHtml = (str) =>
+    String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+// Natural Earth GeoJSON uses "-99" in iso_a3 for France (FRA) and Norway (NOR)
+const getCountryIso = (props) => {
+    if (!props) return '';
+    if (props.iso_a3 && props.iso_a3 !== '-99') return props.iso_a3;
+    return props.iso_a3_eh || props.adm0_a3 || '';
+};
+
+const getChoroplethColor = (value, maxValue) => {
+    if (value == null || !isFinite(value) || maxValue <= 0) return '#BFBFBF';
+    const intensity = value / maxValue;
+    if (intensity > 0.8) return '#800026';
+    if (intensity > 0.6) return '#BD0026';
+    if (intensity > 0.4) return '#E31A1C';
+    if (intensity > 0.2) return '#FC4E2A';
+    return '#FED976';
+};
+
+const formatLegendVal = (val, max) => {
+    if (max <= 20) return Number(val.toFixed(1)).toLocaleString();
+    return Math.round(val).toLocaleString();
+};
+
 // --- Map Data Layer ---
 const DataLayer = ({ mapData }) => {
     const map = useMap();
     const geoJsonLayerRef = useRef(null);
 
     useEffect(() => {
-        if (geoJsonLayerRef.current) map.removeLayer(geoJsonLayerRef.current);
+        if (geoJsonLayerRef.current) {
+            map.removeLayer(geoJsonLayerRef.current);
+            geoJsonLayerRef.current = null;
+        }
         if (!mapData || mapData.length === 0) return;
 
         const dataMap = new Map(mapData.map(item => [item.country_code, item.value]));
-        const validValues = mapData.map(item => item.value || 0).filter(isFinite);
+        const validValues = mapData.map(item => item.value).filter(v => typeof v === 'number' && isFinite(v));
         const maxValue = validValues.length > 0 ? Math.max(...validValues) : 0;
         const mapLabel = mapData[0]?.label || 'Value';
-
-        const getColor = (value) => {
-            if (value == null || maxValue === 0) return '#BFBFBF';
-            const intensity = value / maxValue;
-            if (intensity > 0.8) return '#800026';
-            if (intensity > 0.6) return '#BD0026';
-            if (intensity > 0.4) return '#E31A1C';
-            if (intensity > 0.2) return '#FC4E2A';
-            return '#FED976';
-        };
+        const safeMapLabel = escapeHtml(mapLabel);
 
         const newLayer = L.geoJSON(worldGeoJSON, {
             style: feature => {
-                const code = feature.properties.iso_a3;
+                const code = getCountryIso(feature.properties);
                 const value = dataMap.get(code);
                 return {
-                    fillColor: getColor(value),
+                    fillColor: getChoroplethColor(value, maxValue),
                     weight: 1,
                     opacity: 1,
                     color: '#333',
@@ -61,14 +85,33 @@ const DataLayer = ({ mapData }) => {
                 };
             },
             onEachFeature: (feature, layer) => {
-                const code = feature.properties.iso_a3;
+                const code = getCountryIso(feature.properties);
                 const value = dataMap.get(code);
-                layer.bindPopup(`<strong>${feature.properties.name}</strong><br/>${mapLabel}: ${value !== undefined ? value.toLocaleString() : 'No data'}`);
+                const safeName = escapeHtml(feature.properties?.name || code || 'Unknown');
+                const formattedVal = value !== undefined && value !== null ? value.toLocaleString() : 'No data';
+                const html = `<strong>${safeName}</strong><br/>${safeMapLabel}: ${formattedVal}`;
+                layer.bindPopup(html);
+                layer.bindTooltip(html, { sticky: true });
+                layer.on({
+                    mouseover: (e) => {
+                        e.target.setStyle({ weight: 2, color: '#fff', fillOpacity: 0.88 });
+                    },
+                    mouseout: (e) => {
+                        newLayer.resetStyle(e.target);
+                    }
+                });
             }
         });
 
         newLayer.addTo(map);
         geoJsonLayerRef.current = newLayer;
+
+        return () => {
+            if (geoJsonLayerRef.current) {
+                map.removeLayer(geoJsonLayerRef.current);
+                geoJsonLayerRef.current = null;
+            }
+        };
     }, [mapData, map]);
 
     return null;
@@ -78,31 +121,31 @@ const DataLayer = ({ mapData }) => {
 const Legend = ({ mapData }) => {
     if (!mapData || mapData.length === 0) return null;
 
-    const validValues = mapData.map(item => item.value || 0).filter(isFinite);
+    const validValues = mapData.map(item => item.value).filter(v => typeof v === 'number' && isFinite(v));
     const max = validValues.length > 0 ? Math.max(...validValues) : 0;
     const label = mapData[0]?.label || 'Legend';
-    if (!max) return null;
+    if (max <= 0) return null;
 
-    const getColor = (value) => {
-        const intensity = value / max;
-        if (intensity > 0.8) return '#800026';
-        if (intensity > 0.6) return '#BD0026';
-        if (intensity > 0.4) return '#E31A1C';
-        if (intensity > 0.2) return '#FC4E2A';
-        return '#FED976';
-    };
-
-    const grades = [0, 0.2, 0.4, 0.6, 0.8].map(p => Math.round(p * max));
+    const steps = [0, 0.2, 0.4, 0.6, 0.8];
 
     return (
         <div className="legend">
             <h4>{label}</h4>
-            {grades.map((grade, idx) => (
-                <div key={idx} className="legend-item">
-                    <i style={{ background: getColor(grade + 1) }}></i>
-                    {grade.toLocaleString()} {grades[idx + 1] ? `– ${grades[idx + 1].toLocaleString()}` : '+'}
-                </div>
-            ))}
+            {steps.map((pct, idx) => {
+                const low = pct * max;
+                const high = idx < steps.length - 1 ? steps[idx + 1] * max : null;
+                const sampleVal = (pct + 0.1) * max;
+                return (
+                    <div key={idx} className="legend-item">
+                        <i style={{ background: getChoroplethColor(sampleVal, max) }}></i>
+                        {formatLegendVal(low, max)} {high !== null ? `– ${formatLegendVal(high, max)}` : '+'}
+                    </div>
+                );
+            })}
+            <div className="legend-item">
+                <i style={{ background: '#BFBFBF' }}></i>
+                No data
+            </div>
         </div>
     );
 };
@@ -131,14 +174,13 @@ function App() {
 
         let fetchedData = null;
 
-        // 1. Try backend with a fast 4s timeout
+        // 1. Try backend with an 8s timeout
         const endpoint = `${BACKEND_URL}/api/query/`;
         try {
-            console.log(`Querying backend: ${endpoint}`);
             const { data } = await axios.post(
                 endpoint,
                 { query: trimmed },
-                { timeout: 4000 }
+                { timeout: 8000 }
             );
             if (Array.isArray(data) && data.length > 0) {
                 fetchedData = data;
@@ -197,6 +239,7 @@ function App() {
                                 key={idx}
                                 type="button"
                                 className="topic-chip"
+                                disabled={loading}
                                 onClick={() => handleChipClick(topic.query)}
                             >
                                 {topic.label}
@@ -210,7 +253,7 @@ function App() {
 
             <main className="map-area">
                 {error && <div className="error-banner">{error}</div>}
-                <MapContainer center={[30, 0]} zoom={2.5} scrollWheelZoom={true} style={{ height: '100%', width: '100%' }}>
+                <MapContainer center={[30, 0]} zoom={2.5} zoomSnap={0.5} scrollWheelZoom={true} style={{ height: '100%', width: '100%' }}>
                     <TileLayer
                         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
                         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"

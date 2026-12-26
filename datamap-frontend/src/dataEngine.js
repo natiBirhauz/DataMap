@@ -136,7 +136,7 @@ export const CURATED_DATASETS = {
         }
     },
     renewable: {
-        keywords: ["renewable energy", "green energy", "clean energy", "solar", "wind"],
+        keywords: ["renewable", "renewable energy", "green energy", "clean energy", "solar", "wind"],
         label: "Renewable Energy Share of Total Generation (%)",
         data: {
             ISL: 89.0, NOR: 72.0, SWE: 53.0, BRA: 48.0, NZL: 40.0,
@@ -207,6 +207,11 @@ export const CURATED_DATASETS = {
     }
 };
 
+function keywordMatches(keyword, query) {
+    const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`\\b${escaped}\\b`, 'i').test(query);
+}
+
 /**
  * Searches the local client dataset or generates a smart projection.
  * Guaranteed to return an array of { country_code, value, label } immediately!
@@ -215,18 +220,24 @@ export function getClientWorldData(query) {
     const q = (query || "").toLowerCase().trim();
     if (!q) return [];
 
-    // 1. Check curated datasets
+    // 1. Check curated datasets (longest/most specific keyword match wins, with word boundaries)
+    let bestMatch = null;
+    let bestLen = -1;
     for (const key of Object.keys(CURATED_DATASETS)) {
         const item = CURATED_DATASETS[key];
         for (const kw of item.keywords) {
-            if (q.includes(kw) || kw.includes(q)) {
-                return Object.entries(item.data).map(([iso, val]) => ({
-                    country_code: iso,
-                    value: val,
-                    label: item.label
-                }));
+            if (keywordMatches(kw, q) && kw.length > bestLen) {
+                bestLen = kw.length;
+                bestMatch = item;
             }
         }
+    }
+    if (bestMatch) {
+        return Object.entries(bestMatch.data).map(([iso, val]) => ({
+            country_code: iso,
+            value: val,
+            label: bestMatch.label
+        }));
     }
 
     // 2. Smart Proportional Projection for any custom topic

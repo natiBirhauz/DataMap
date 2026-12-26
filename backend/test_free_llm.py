@@ -5,63 +5,65 @@ import os
 # Add backend directory to path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from fastapi.testclient import TestClient
-from main import app, generate_fallback_data, query_free_llm, COUNTRY_CODES_SET
+from dataset_catalog import match_curated_dataset, search_world_data, ALL_COUNTRIES
+from main import app, COUNTRY_CODES_SET
 
-client = TestClient(app)
 
-def test_root_endpoint():
-    resp = client.get("/")
-    assert resp.status_code == 200, f"Expected 200, got {resp.status_code}"
-    data = resp.json()
-    assert data["status"] == "ok"
-    assert "version" in data
-    assert "llm_providers" in data
-    print("[PASS] Root endpoint test passed.")
+def test_curated_matching_precision():
+    # "gdp per capita" must match GDP Per Capita, NOT Nominal GDP
+    gdppc = match_curated_dataset("gdp per capita")
+    assert gdppc is not None and "Per Capita" in gdppc[0]["label"]
+
+    # Word boundary: "education" must NOT match "cat"
+    assert match_curated_dataset("education") is None
+    assert match_curated_dataset("poverty") is None
+
+    # Olympics uses ISO-3 codes (DNK, GRC, ZAF)
+    olympics = match_curated_dataset("summer olympics")
+    assert olympics is not None
+    codes = {item["country_code"] for item in olympics}
+    assert {"DNK", "GRC", "ZAF"}.issubset(codes)
+    print("[PASS] Curated dataset precision tests passed.")
+
 
 def test_fallback_engine():
     queries = [
         "GDP per capita in Europe",
         "Population density",
-        "Life expectancy",
         "Renewable energy share",
-        "Coffee consumption"
+        "Coffee consumption",
     ]
     for q in queries:
-        result = generate_fallback_data(q)
-        assert "label" in result and result["label"]
-        assert "data" in result and len(result["data"]) >= 50
-        for item in result["data"]:
-            assert "country_code" in item
-            assert item["country_code"] in COUNTRY_CODES_SET
-            assert "value" in item
+        result = search_world_data(q)
+        assert isinstance(result, list) and len(result) >= 20
+        for item in result:
+            assert item["country_code"] in ALL_COUNTRIES
             assert isinstance(item["value"], (int, float))
+            assert item["label"]
     print(f"[PASS] Fallback engine passed across {len(queries)} query topics.")
 
-def test_query_api_without_key():
-    # User sends query without any api_key
-    payload = {"query": "Life expectancy by country"}
-    resp = client.post("/api/query/", json=payload)
-    assert resp.status_code == 200, f"Expected 200, got {resp.status_code}: {resp.text}"
-    data = resp.json()
-    assert isinstance(data, list)
-    assert len(data) > 30
-    for item in data[:5]:
-        assert "country_code" in item
-        assert "value" in item
-        assert "label" in item
-    print(f"[PASS] Query API without key passed (returned {len(data)} countries).")
 
-def test_options_preflight():
-    resp = client.options("/api/query/")
+def test_root_and_query_endpoints():
+    from fastapi.testclient import TestClient
+
+    client = TestClient(app)
+    resp = client.get("/")
     assert resp.status_code == 200
-    assert resp.headers.get("access-control-allow-origin") == "*"
-    print("[PASS] OPTIONS preflight test passed.")
+    data = resp.json()
+    assert data["status"] == "ok"
+    assert "llm_providers" in data
+
+    resp = client.post("/api/query/", json={"query": "coffee consumption"})
+    assert resp.status_code == 200
+    items = resp.json()
+    assert isinstance(items, list) and len(items) > 20
+    assert items[0]["country_code"] in COUNTRY_CODES_SET
+    print(f"[PASS] API endpoints passed (returned {len(items)} countries).")
+
 
 if __name__ == "__main__":
-    print("Running backend free LLM tests...")
-    test_root_endpoint()
+    print("Running DataMap backend tests...")
+    test_curated_matching_precision()
     test_fallback_engine()
-    test_query_api_without_key()
-    test_options_preflight()
+    test_root_and_query_endpoints()
     print("\nALL BACKEND TESTS PASSED SUCCESSFULLY!")

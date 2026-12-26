@@ -182,8 +182,8 @@ CURATED_DATASETS: Dict[str, Dict[str, Any]] = {
             "CHN": 634.0, "ITA": 618.0, "AUS": 547.0, "HUN": 511.0, "JPN": 497.0,
             "SWE": 503.0, "FIN": 305.0, "CAN": 326.0, "NLD": 322.0, "ROU": 309.0,
             "POL": 298.0, "KOR": 287.0, "CUB": 235.0, "ESP": 169.0, "BRA": 150.0,
-            "DEN": 206.0, "CHE": 206.0, "NOR": 160.0, "BEL": 156.0, "NZL": 137.0,
-            "UKR": 139.0, "KEN": 113.0, "GRE": 121.0, "TUR": 104.0, "RSA": 89.0
+            "DNK": 206.0, "CHE": 206.0, "NOR": 160.0, "BEL": 156.0, "NZL": 137.0,
+            "UKR": 139.0, "KEN": 113.0, "GRC": 121.0, "TUR": 104.0, "ZAF": 89.0
         }
     },
     "renewable": {
@@ -351,27 +351,41 @@ def fetch_world_bank_data(indicator_code: str, label: str, scale: float = 1.0) -
     return None
 
 
+def _keyword_matches(keyword: str, query: str) -> bool:
+    """Word-boundary match to prevent false positives like 'cat' in 'education' or 'ev' in 'poverty'."""
+    pattern = r'\b' + re.escape(keyword.lower()) + r'\b'
+    return re.search(pattern, query) is not None
+
+
 def match_curated_dataset(query: str) -> Optional[List[Dict[str, Any]]]:
-    """Matches user query against rich factual datasets."""
+    """Matches user query against rich factual datasets, prioritizing longer/more specific keywords."""
     q = query.lower().strip()
-    for key, ds in CURATED_DATASETS.items():
+    if not q:
+        return None
+    candidates = []
+    for ds in CURATED_DATASETS.values():
         for kw in ds["keywords"]:
-            if kw in q or q in kw:
-                label = ds["label"]
-                data = ds["data"]
-                return [
-                    {"country_code": iso, "value": val, "label": label}
-                    for iso, val in data.items()
-                    if iso in ALL_COUNTRIES
-                ]
-    return None
+            if _keyword_matches(kw, q):
+                candidates.append((len(kw), ds))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    best_ds = candidates[0][1]
+    label = best_ds["label"]
+    return [
+        {"country_code": iso, "value": val, "label": label}
+        for iso, val in best_ds["data"].items()
+        if iso in ALL_COUNTRIES
+    ]
 
 
 def match_world_bank(query: str) -> Optional[List[Dict[str, Any]]]:
-    """Matches query to World Bank indicators."""
+    """Matches query to World Bank indicators, prioritizing longer/more specific keywords."""
     q = query.lower().strip()
-    for kw, config in WORLD_BANK_INDICATORS.items():
-        if kw in q:
+    if not q:
+        return None
+    for kw, config in sorted(WORLD_BANK_INDICATORS.items(), key=lambda kv: len(kv[0]), reverse=True):
+        if _keyword_matches(kw, q):
             data = fetch_world_bank_data(config["code"], config["label"], config.get("scale", 1.0))
             if data:
                 return data
