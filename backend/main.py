@@ -63,11 +63,11 @@ class AIResponse(BaseModel):
 def build_system_prompt(q: str) -> str:
     return (
         f'You are a world-class data scientist AI building a dataset for a global choropleth map. '
-        f'The user\'s query is: "{q}". '
-        f'You must provide a response ONLY as a valid JSON object with exactly two keys: "label" and "data". '
-        f'"label" must be a concise, professional title for the dataset. '
-        f'"data" must be a JSON list of objects, one for each country, with "country_code" (exact 3-letter ISO code) and "value" (numeric estimate). '
-        f'Include as many countries as possible (at least 60-80) to cover the world map accurately with realistic, factual data. '
+        f'The user\'s query (which may be in English, Hebrew, or any language) is: "{q}". '
+        f'Provide a response ONLY as a valid JSON object with exactly two keys: "label" and "data". '
+        f'"label" must be a concise, professional title for the dataset in the same language as the query. '
+        f'"data" must be a JSON list of objects, one for each country, with "country_code" (exact 3-letter ISO code) and "value" (real-world factual numeric estimate — NEVER fabricate values simply proportional to total population). '
+        f'Include as many relevant countries as possible (40-80) with accurate factual values. '
         f'Valid ISO country codes include: {json.dumps(list(COUNTRY_CODES_SET))}'
     )
 
@@ -327,7 +327,8 @@ def handle_query(req: QueryRequest):
                     {
                         "country_code": item.get("country_code"),
                         "value": item.get("value"),
-                        "label": label
+                        "label": label,
+                        "source": "ai"
                     }
                     for item in items
                     if item.get("country_code") in COUNTRY_CODES_SET and item.get("value") is not None

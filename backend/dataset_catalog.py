@@ -245,6 +245,21 @@ CURATED_DATASETS: Dict[str, Dict[str, Any]] = {
             "CHL": 24.3, "POL": 31.0, "NOR": 33.4, "AUT": 47.2, "CHE": 32.1
         }
     },
+    "jewish_population": {
+        "keywords": ["jewish", "jews", "jewish population", "יהודים", "מספר היהודים", "כמה יהודים", "אוכלוסייה יהודית"],
+        "label": "Jewish Population by Country (Core Estimate)",
+        "data": {
+            "ISR": 7200000, "USA": 6300000, "FRA": 440000, "CAN": 398000, "GBR": 312000,
+            "ARG": 171000, "RUS": 132000, "DEU": 125000, "AUS": 117200, "BRA": 90000,
+            "ZAF": 50000, "HUN": 46000, "MEX": 40000, "UKR": 33000, "NLD": 30000,
+            "BEL": 29000, "ITA": 26900, "CHE": 18500, "CHL": 16000, "SWE": 15000,
+            "TUR": 14200, "ESP": 13000, "AUT": 10300, "POL": 4500, "ROU": 8700,
+            "BLR": 8500, "NZL": 7500, "IND": 4800, "VEN": 6000, "COL": 2100,
+            "PER": 1900, "IRL": 2700, "DNK": 6400, "FIN": 1300, "NOR": 1300,
+            "GRC": 4100, "PRT": 3100, "MAR": 2100, "IRN": 9100, "AZE": 7000,
+            "CHN": 3000, "JPN": 1000, "ARE": 1000
+        }
+    },
     "co2": {
         "keywords": ["co2", "carbon", "emissions", "carbon footprint", "greenhouse"],
         "label": "Carbon Dioxide Emissions (Metric Tons Per Capita)",
@@ -279,6 +294,21 @@ WORLD_BANK_INDICATORS: Dict[str, Dict[str, str]] = {
         "code": "SP.DYN.LE00.IN",
         "label": "Life Expectancy at Birth in Years (World Bank)",
         "scale": 1.0
+    },
+    "jewish_population": {
+        "keywords": ["jewish", "jews", "jewish population", "יהודים", "מספר היהודים", "כמה יהודים", "אוכלוסייה יהודית"],
+        "label": "Jewish Population by Country (Core Estimate)",
+        "data": {
+            "ISR": 7200000, "USA": 6300000, "FRA": 440000, "CAN": 398000, "GBR": 312000,
+            "ARG": 171000, "RUS": 132000, "DEU": 125000, "AUS": 117200, "BRA": 90000,
+            "ZAF": 50000, "HUN": 46000, "MEX": 40000, "UKR": 33000, "NLD": 30000,
+            "BEL": 29000, "ITA": 26900, "CHE": 18500, "CHL": 16000, "SWE": 15000,
+            "TUR": 14200, "ESP": 13000, "AUT": 10300, "POL": 4500, "ROU": 8700,
+            "BLR": 8500, "NZL": 7500, "IND": 4800, "VEN": 6000, "COL": 2100,
+            "PER": 1900, "IRL": 2700, "DNK": 6400, "FIN": 1300, "NOR": 1300,
+            "GRC": 4100, "PRT": 3100, "MAR": 2100, "IRN": 9100, "AZE": 7000,
+            "CHN": 3000, "JPN": 1000, "ARE": 1000
+        }
     },
     "co2": {
         "code": "EN.ATM.CO2E.PC",
@@ -352,9 +382,11 @@ def fetch_world_bank_data(indicator_code: str, label: str, scale: float = 1.0) -
 
 
 def _keyword_matches(keyword: str, query: str) -> bool:
-    """Word-boundary match to prevent false positives like 'cat' in 'education' or 'ev' in 'poverty'."""
-    pattern = r'\b' + re.escape(keyword.lower()) + r'\b'
-    return re.search(pattern, query) is not None
+    """Word-boundary match for ASCII keywords; substring match for Hebrew/Unicode phrases."""
+    kw = keyword.lower()
+    if kw.isascii():
+        return re.search(r'\b' + re.escape(kw) + r'\b', query) is not None
+    return kw in query
 
 
 def match_curated_dataset(query: str) -> Optional[List[Dict[str, Any]]]:
@@ -373,7 +405,7 @@ def match_curated_dataset(query: str) -> Optional[List[Dict[str, Any]]]:
     best_ds = candidates[0][1]
     label = best_ds["label"]
     return [
-        {"country_code": iso, "value": val, "label": label}
+        {"country_code": iso, "value": val, "label": label, "source": "curated"}
         for iso, val in best_ds["data"].items()
         if iso in ALL_COUNTRIES
     ]
@@ -421,7 +453,8 @@ def generate_smart_projection(query: str) -> List[Dict[str, Any]]:
         results.append({
             "country_code": iso,
             "value": val,
-            "label": title
+            "label": title,
+            "source": "estimate"
         })
 
     return results

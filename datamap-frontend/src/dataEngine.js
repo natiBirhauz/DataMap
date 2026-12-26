@@ -194,6 +194,21 @@ export const CURATED_DATASETS = {
             CHL: 24.3, POL: 31.0, NOR: 33.4, AUT: 47.2, CHE: 32.1
         }
     },
+    jewish_population: {
+        keywords: ["jewish", "jews", "jewish population", "יהודים", "מספר היהודים", "כמה יהודים", "אוכלוסייה יהודית"],
+        label: "Jewish Population by Country (Core Estimate)",
+        data: {
+            ISR: 7200000, USA: 6300000, FRA: 440000, CAN: 398000, GBR: 312000,
+            ARG: 171000, RUS: 132000, DEU: 125000, AUS: 117200, BRA: 90000,
+            ZAF: 50000, HUN: 46000, MEX: 40000, UKR: 33000, NLD: 30000,
+            BEL: 29000, ITA: 26900, CHE: 18500, CHL: 16000, SWE: 15000,
+            TUR: 14200, ESP: 13000, AUT: 10300, POL: 4500, ROU: 8700,
+            BLR: 8500, NZL: 7500, IND: 4800, VEN: 6000, COL: 2100,
+            PER: 1900, IRL: 2700, DNK: 6400, FIN: 1300, NOR: 1300,
+            GRC: 4100, PRT: 3100, MAR: 2100, IRN: 9100, AZE: 7000,
+            CHN: 3000, JPN: 1000, ARE: 1000
+        }
+    },
     co2: {
         keywords: ["co2", "carbon", "emissions", "carbon footprint", "greenhouse"],
         label: "Carbon Dioxide Emissions (Metric Tons Per Capita)",
@@ -208,13 +223,15 @@ export const CURATED_DATASETS = {
 };
 
 function keywordMatches(keyword, query) {
+    const isAscii = /^[ -~]+$/.test(keyword);
+    if (!isAscii) return query.includes(keyword.toLowerCase());
     const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(`\\b${escaped}\\b`, 'i').test(query);
 }
 
 /**
  * Searches the local client dataset or generates a smart projection.
- * Guaranteed to return an array of { country_code, value, label } immediately!
+ * Guaranteed to return an array of { country_code, value, label, source } immediately!
  */
 export function getClientWorldData(query) {
     const q = (query || "").toLowerCase().trim();
@@ -236,7 +253,8 @@ export function getClientWorldData(query) {
         return Object.entries(bestMatch.data).map(([iso, val]) => ({
             country_code: iso,
             value: val,
-            label: bestMatch.label
+            label: bestMatch.label,
+            source: 'curated'
         }));
     }
 
@@ -263,7 +281,8 @@ export function getClientWorldData(query) {
         return {
             country_code: iso,
             value: val,
-            label: title
+            label: title,
+            source: 'estimate'
         };
     });
 }

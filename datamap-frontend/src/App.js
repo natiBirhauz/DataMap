@@ -124,13 +124,30 @@ const Legend = ({ mapData }) => {
     const validValues = mapData.map(item => item.value).filter(v => typeof v === 'number' && isFinite(v));
     const max = validValues.length > 0 ? Math.max(...validValues) : 0;
     const label = mapData[0]?.label || 'Legend';
+    const source = mapData[0]?.source || '';
     if (max <= 0) return null;
+
+    const sourceBadge =
+        source === 'ai'
+            ? '🤖 Live AI Data'
+            : source === 'world_bank'
+            ? '🌍 World Bank Official'
+            : source === 'curated'
+            ? '📊 Curated Factual Dataset'
+            : source === 'estimate'
+            ? '⚠️ Offline Demo Projection (AI waking up)'
+            : null;
 
     const steps = [0, 0.2, 0.4, 0.6, 0.8];
 
     return (
         <div className="legend">
             <h4>{label}</h4>
+            {sourceBadge && (
+                <div style={{ fontSize: '11px', marginBottom: '6px', opacity: 0.85, fontWeight: 600 }}>
+                    {sourceBadge}
+                </div>
+            )}
             {steps.map((pct, idx) => {
                 const low = pct * max;
                 const high = idx < steps.length - 1 ? steps[idx + 1] * max : null;
@@ -174,13 +191,13 @@ function App() {
 
         let fetchedData = null;
 
-        // 1. Try backend with an 8s timeout
+        // 1. Try backend with a 20s timeout so Render cold-start + live AI calls can respond
         const endpoint = `${BACKEND_URL}/api/query/`;
         try {
             const { data } = await axios.post(
                 endpoint,
                 { query: trimmed },
-                { timeout: 8000 }
+                { timeout: 20000 }
             );
             if (Array.isArray(data) && data.length > 0) {
                 fetchedData = data;
